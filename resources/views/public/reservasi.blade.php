@@ -16,12 +16,19 @@
     <div
         x-data="{
             units: @js($unitsJson),
+            today: @js($today),
+            currentHour: {{ (int) $currentHour }},
             unitId: {{ (int) old('id_unit', $selectedUnitId) }},
             tanggal: @js(old('tanggal_booking', $selectedDate)),
             jadwalMulai: @js(old('jadwal_mulai', $selectedTime)),
             durasiJam: {{ (int) old('durasi_jam', 2) }},
             metodeBayar: @js(old('metode_bayar', 'Cash')),
             fileName: '',
+            isPastHour(hourStr) {
+                if (this.tanggal !== this.today) return false;
+                const h = parseInt(hourStr.split(':')[0], 10);
+                return h <= this.currentHour;
+            },
             get selectedUnit() {
                 return this.units.find(u => Number(u.id_unit) === Number(this.unitId)) || this.units[0] || {
                     nama_unit: '-',
@@ -148,7 +155,7 @@
                             class="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2.5 text-sm font-medium text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                         >
                             @foreach ($validHours as $hour)
-                                <option value="{{ $hour }}">{{ $hour }} WIB</option>
+                                <option value="{{ $hour }}" :disabled="isPastHour('{{ $hour }}')">{{ $hour }} WIB</option>
                             @endforeach
                         </select>
                     </div>
@@ -193,7 +200,7 @@
                             type="text"
                             value="{{ old('nama_pelanggan') }}"
                             required
-                            placeholder="Masukkan nama panggilan/lengkap"
+                            placeholder="Nama panggilan / lengkap"
                             class="w-full rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-sm text-[#0F172A] placeholder-slate-400 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                         >
                     </div>

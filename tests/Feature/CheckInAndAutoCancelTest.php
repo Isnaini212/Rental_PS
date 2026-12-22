@@ -77,6 +77,26 @@ class CheckInAndAutoCancelTest extends TestCase
             'status_pembayaran' => 'Menunggu Verifikasi',
         ]);
 
+        // Past 25 mins but Sudah Check-in -> MUST NOT auto-cancel
+        $checkedInBooking = Reservasi::create([
+            'kode_reservasi' => 'RSV-CHK-DONE',
+            'id_pelanggan' => $pelanggan->id_pelanggan,
+            'id_unit' => $unit2->id_unit,
+            'tanggal_booking' => $now->toDateString(),
+            'jadwal_mulai' => $now->copy()->subMinutes(25),
+            'durasi_jam' => 1,
+            'status_reservasi' => 'Sudah Check-in',
+        ]);
+
+        Pembayaran::create([
+            'kode_pembayaran' => 'PAY-CHK-DONE',
+            'no_nota' => 'NOTA-CHK-DONE',
+            'id_reservasi' => $checkedInBooking->id_reservasi,
+            'metode_bayar' => 'Cash',
+            'jumlah_bayar' => 5000,
+            'status_pembayaran' => 'Lunas',
+        ]);
+
         $this->artisan('reservasi:auto-cancel')->assertSuccessful();
 
         $this->assertSame('Batal Otomatis', $expiredCash->fresh()->status_reservasi);
@@ -84,6 +104,8 @@ class CheckInAndAutoCancelTest extends TestCase
 
         $this->assertSame('Siap Check-in', $qrisBooking->fresh()->status_reservasi);
         $this->assertSame('Dipesan', $unit2->fresh()->status_unit);
+
+        $this->assertSame('Sudah Check-in', $checkedInBooking->fresh()->status_reservasi);
     }
 
     public function test_staff_can_verify_checkin_and_print_nota_and_reject_or_cancel(): void

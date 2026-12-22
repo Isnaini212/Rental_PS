@@ -137,7 +137,7 @@
                     type="text"
                     name="q"
                     value="{{ $search }}"
-                    placeholder="Cari Kode Bayar, No. Nota, Pelanggan..."
+                    placeholder="Cari Kode, Nota, Nama..."
                     class="rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F172A]"
                 >
 
@@ -242,7 +242,7 @@
                                     Cash: Rp {{ number_format($kpi['cash_pendapatan'], 0, ',', '.') }} &bull;
                                     QRIS: Rp {{ number_format($kpi['qris_pendapatan'], 0, ',', '.') }}
                                 </td>
-                                <td class="py-3.5 px-4 text-right text-[#2563EB]">
+                                <td class="py-3.5 px-4 text-right text-[#2563EB] whitespace-nowrap">
                                     TOTAL: Rp {{ number_format($kpi['total_pendapatan'], 0, ',', '.') }}
                                 </td>
                             </tr>
@@ -280,12 +280,12 @@
                             <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Lunas</span>
                         </div>
 
-                        <div class="flex items-center justify-between">
-                            <div>
+                        <div class="flex items-center justify-between gap-3">
+                            <div class="min-w-0">
                                 <p class="text-sm font-bold text-[#0F172A]">{{ $pelanggan }}</p>
                                 <p class="text-xs text-slate-500">{{ $layanan }}</p>
                             </div>
-                            <p class="text-base font-extrabold text-[#2563EB]">Rp {{ number_format((float) $row->jumlah_bayar, 0, ',', '.') }}</p>
+                            <p class="text-base font-extrabold text-[#2563EB] whitespace-nowrap shrink-0">Rp {{ number_format((float) $row->jumlah_bayar, 0, ',', '.') }}</p>
                         </div>
 
                         <div class="bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl px-3 py-2 text-[11px] text-slate-600 flex justify-between">

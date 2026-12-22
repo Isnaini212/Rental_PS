@@ -133,7 +133,7 @@
                     type="text"
                     name="q"
                     value="{{ $search }}"
-                    placeholder="Cari Kode, Nama, No. WA..."
+                    placeholder="Cari Kode, Nama, WA..."
                     class="rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F172A]"
                 >
 

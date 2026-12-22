@@ -24,7 +24,18 @@ class PublicReservationController extends Controller
     public function create(Request $request): View
     {
         $units = UnitPs::orderBy('id_unit')->get();
-        $today = Carbon::now('Asia/Jakarta')->toDateString();
+        $now = Carbon::now('Asia/Jakarta');
+        $today = $now->toDateString();
+        $validHours = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00'];
+
+        // Determine real-time next available slot
+        $nextHour = max(9, $now->hour + 1);
+        $hasSlotsToday = $now->hour < 16;
+
+        $defaultDate = $hasSlotsToday ? $today : $now->copy()->addDay()->toDateString();
+        $defaultTime = $hasSlotsToday
+            ? str_pad((string) $nextHour, 2, '0', STR_PAD_LEFT) . ':00'
+            : '09:00';
 
         $selectedUnitId = $request->query('unit_id');
         if (! $selectedUnitId || ! $units->contains('id_unit', (int) $selectedUnitId)) {
@@ -32,20 +43,21 @@ class PublicReservationController extends Controller
                 ?? $units->first()?->id_unit;
         }
 
-        $selectedDate = $request->query('tanggal', $today);
+        $selectedDate = $request->query('tanggal', $defaultDate);
         if ($selectedDate < $today) {
-            $selectedDate = $today;
+            $selectedDate = $defaultDate;
         }
 
-        $selectedTime = $request->query('jam', '13:00');
-        $validHours = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00'];
+        $selectedTime = $request->query('jam', $defaultTime);
         if (! in_array($selectedTime, $validHours, true)) {
-            $selectedTime = '13:00';
+            $selectedTime = $defaultTime;
         }
 
         return view('public.reservasi', [
             'units' => $units,
             'today' => $today,
+            'currentHour' => $now->hour,
+            'hasSlotsToday' => $hasSlotsToday,
             'selectedUnitId' => (int) $selectedUnitId,
             'selectedDate' => $selectedDate,
             'selectedTime' => $selectedTime,

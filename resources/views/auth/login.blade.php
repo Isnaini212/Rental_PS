@@ -59,7 +59,7 @@
                         </div>
                         <div>
                             <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Protokol Keamanan</p>
-                            <p class="text-xs font-bold uppercase text-[#0F172A]">Hanya yang berwenang yang bisa login</p>
+                            <p class="text-xs font-semibold text-[#0F172A] leading-snug">Hanya yang berwenang yang bisa login</p>
                         </div>
                     </div>
                     <svg class="w-4 h-4 text-[#2563EB] shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">

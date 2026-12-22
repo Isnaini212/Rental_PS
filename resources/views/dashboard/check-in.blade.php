@@ -49,6 +49,9 @@
                 if (diffSec <= 0) {
                     return '00:00 (Habis)';
                 }
+                if (diffSec > 3600) {
+                    return 'Batas ' + row.grace_deadline_label;
+                }
                 const mins = String(Math.floor(diffSec / 60)).padStart(2, '0');
                 const secs = String(diffSec % 60).padStart(2, '0');
                 return mins + ':' + secs;
@@ -149,7 +152,7 @@
                     type="text"
                     name="q"
                     value="{{ $search }}"
-                    placeholder="Cari Kode Reservasi, Nama Pelanggan, atau No. WA..."
+                    placeholder="Cari Kode, Nama, atau No. WA..."
                     class="w-full rounded-xl border border-[#CBD5E1] bg-white pl-3.5 pr-3 py-2 text-sm text-[#0F172A] placeholder-slate-400 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                 >
             </div>
@@ -226,8 +229,8 @@
                     <tbody class="divide-y divide-slate-100">
                         <template x-for="row in rows" :key="row.id_reservasi">
                             <tr class="hover:bg-slate-50/70 transition-colors">
-                                <td class="py-3.5 px-4">
-                                    <span class="inline-block px-2.5 py-1 rounded-lg bg-[#F8FAFC] border border-[#CBD5E1] font-mono text-xs font-bold text-[#0F172A]" x-text="row.kode_reservasi"></span>
+                                <td class="py-3.5 px-4 whitespace-nowrap">
+                                    <span class="inline-block px-2.5 py-1 rounded-lg bg-[#F8FAFC] border border-[#CBD5E1] font-mono text-xs font-bold text-[#0F172A] whitespace-nowrap" x-text="row.kode_reservasi"></span>
                                 </td>
                                 <td class="py-3.5 px-4">
                                     <p class="font-bold text-[#0F172A]" x-text="row.nama_pelanggan"></p>
@@ -423,11 +426,11 @@
         >
             <div class="bg-white border border-[#CBD5E1] rounded-2xl w-full max-w-md shadow-xl overflow-hidden" @click.outside="verifyModalOpen = false">
                 <div class="px-5 py-4 border-b border-[#CBD5E1] flex items-center justify-between gap-3">
-                    <div class="flex items-center gap-2.5">
-                        <h2 class="text-base font-bold text-[#0F172A]">Verifikasi Pembayaran Online</h2>
-                        <span class="px-2 py-0.5 rounded-md bg-blue-50 text-[#2563EB] font-mono text-xs font-bold" x-text="selectedRow?.kode_reservasi"></span>
+                    <div class="flex items-center gap-2 min-w-0">
+                        <h2 class="text-sm sm:text-base font-bold text-[#0F172A] truncate" x-text="selectedRow?.metode_bayar === 'Cash' ? 'Konfirmasi Check-in & Bayar Cash' : 'Verifikasi Pembayaran Online'"></h2>
+                        <span class="px-2 py-0.5 rounded-md bg-blue-50 text-[#2563EB] font-mono text-xs font-bold whitespace-nowrap shrink-0" x-text="selectedRow?.kode_reservasi"></span>
                     </div>
-                    <button type="button" @click="verifyModalOpen = false" class="w-8 h-8 rounded-lg border border-[#CBD5E1] flex items-center justify-center text-slate-500 hover:bg-slate-50 cursor-pointer">&times;</button>
+                    <button type="button" @click="verifyModalOpen = false" class="w-8 h-8 rounded-lg border border-[#CBD5E1] flex items-center justify-center text-slate-500 hover:bg-slate-50 cursor-pointer shrink-0">&times;</button>
                 </div>
 
                 <div class="p-5 space-y-4">
