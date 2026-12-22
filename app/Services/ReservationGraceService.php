@@ -2,9 +2,15 @@
 
 namespace App\Services;
 
+use App\Models\Pelanggan;
+use App\Models\Pembayaran;
 use App\Models\Reservasi;
+use App\Models\SesiSewa;
+use App\Models\UnitPs;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 class ReservationGraceService
 {
@@ -56,38 +62,158 @@ class ReservationGraceService
             }
         }
 
+        $activeSessions = SesiSewa::where('id_unit', $idUnit)
+            ->where('status_sesi', 'Berjalan')
+            ->get();
+
+        foreach ($activeSessions as $sesi) {
+            $sesiStart = $sesi->waktu_mulai_aktual;
+            $sesiEnd = $sesiStart->copy()->addMinutes($sesi->durasi_menit);
+
+            if ($jadwalMulai->lt($sesiEnd) && $requestedEnd->gt($sesiStart)) {
+                return true;
+            }
+        }
+
         return false;
     }
 
-    public function processGraceWindows(int $graceMinutes = 15): int
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    public function createPublicReservation(
+        array $data,
+        PaymentReceiptService $paymentService,
+        ?UploadedFile $buktiQris = null
+    ): Reservasi {
+        $jadwalMulai = Carbon::createFromFormat(
+            'Y-m-d H:i',
+            $data['tanggal_booking'] . ' ' . $data['jadwal_mulai'],
+            'Asia/Jakarta'
+        );
+        $durasiJam = (int) $data['durasi_jam'];
+
+        if (! $this->isWithinOperatingHours($jadwalMulai, $durasiJam)) {
+            throw new InvalidArgumentException('Jam selesai bermain tidak boleh melebihi jam operasional (09.00 - 17.00 WIB).');
+        }
+
+        return DB::transaction(function () use ($data, $jadwalMulai, $durasiJam, $paymentService, $buktiQris) {
+            $unit = UnitPs::lockForUpdate()->findOrFail($data['id_unit']);
+
+            if ($this->hasScheduleConflict($unit->id_unit, $jadwalMulai, $durasiJam)) {
+                throw new InvalidArgumentException("Slot jadwal {$jadwalMulai->format('H:i')} - {$jadwalMulai->copy()->addHours($durasiJam)->format('H:i')} WIB pada {$unit->nama_unit} sudah terisi. Silakan pilih unit atau jam lain.");
+            }
+
+            $pelanggan = Pelanggan::create([
+                'nama_pelanggan' => trim($data['nama_pelanggan']),
+                'no_whatsapp' => trim($data['no_whatsapp']),
+            ]);
+
+            $now = Carbon::now('Asia/Jakarta');
+            $isQris = $data['metode_bayar'] === 'QRIS';
+            $buktiPath = null;
+
+            if ($isQris && $buktiQris) {
+                $buktiPath = $buktiQris->store('bukti-qris', 'public');
+            }
+
+            $reservasi = Reservasi::create([
+                'kode_reservasi' => $this->generateBookingCode($now),
+                'id_pelanggan' => $pelanggan->id_pelanggan,
+                'id_unit' => $unit->id_unit,
+                'tanggal_booking' => $jadwalMulai->toDateString(),
+                'jadwal_mulai' => $jadwalMulai,
+                'durasi_jam' => $durasiJam,
+                'status_reservasi' => $isQris ? 'Siap Check-in' : 'Menunggu Check-in',
+                'waktu_checkin' => null,
+            ]);
+
+            $totalBiaya = round($durasiJam * (float) $unit->tarif_per_jam, 2);
+
+            Pembayaran::create([
+                'kode_pembayaran' => $paymentService->generatePaymentCode($now),
+                'no_nota' => null,
+                'id_reservasi' => $reservasi->id_reservasi,
+                'id_sesi' => null,
+                'id_penambahan' => null,
+                'id_user' => null,
+                'tanggal_bayar' => $isQris ? $now : null,
+                'metode_bayar' => $data['metode_bayar'],
+                'jumlah_bayar' => $totalBiaya,
+                'status_pembayaran' => $isQris ? 'Menunggu Verifikasi' : 'Belum Bayar',
+                'bukti_bayar' => $buktiPath,
+            ]);
+
+            if ($jadwalMulai->isSameDay($now) && $unit->status_unit === 'Tersedia') {
+                $unit->update(['status_unit' => 'Dipesan']);
+            }
+
+            return $reservasi->load(['pelanggan', 'unitPs', 'pembayaran']);
+        });
+    }
+
+    public function batalkanReservasiOtomatis(int $graceMinutes = 20): int
     {
         $now = Carbon::now('Asia/Jakarta');
-        $updatedCount = 0;
+        $cancelledCount = 0;
 
-        DB::transaction(function () use ($now, $graceMinutes, &$updatedCount) {
-            $pendingReservations = Reservasi::with('unitPs')
-                ->whereIn('status_reservasi', ['Menunggu Check-in', 'Siap Check-in'])
+        DB::transaction(function () use ($now, $graceMinutes, &$cancelledCount) {
+            $expiredCashReservations = Reservasi::with(['unitPs', 'pembayaran'])
+                ->where('status_reservasi', 'Menunggu Check-in')
+                ->whereHas('pembayaran', fn ($q) => $q->where('metode_bayar', 'Cash'))
                 ->get();
 
-            foreach ($pendingReservations as $reservasi) {
-                $jadwalMulai = $reservasi->jadwal_mulai;
-                $readyThreshold = $jadwalMulai->copy()->subMinutes(15);
-                $expiryThreshold = $jadwalMulai->copy()->addMinutes($graceMinutes);
+            foreach ($expiredCashReservations as $reservasi) {
+                $expiryThreshold = $reservasi->jadwal_mulai->copy()->addMinutes($graceMinutes);
 
                 if ($now->greaterThan($expiryThreshold)) {
                     $reservasi->update(['status_reservasi' => 'Batal Otomatis']);
+                    $this->releaseUnitIfIdle($reservasi->id_unit);
+                    $cancelledCount++;
+                }
+            }
+        });
 
-                    if ($reservasi->unitPs && $reservasi->unitPs->status_unit === 'Dipesan') {
-                        $reservasi->unitPs->update(['status_unit' => 'Tersedia']);
-                    }
+        return $cancelledCount;
+    }
 
-                    $updatedCount++;
-                } elseif (
-                    $reservasi->status_reservasi === 'Menunggu Check-in'
-                    && $now->greaterThanOrEqualTo($readyThreshold)
-                ) {
-                    $reservasi->update(['status_reservasi' => 'Siap Check-in']);
-                    $updatedCount++;
+    public function releaseUnitIfIdle(int $idUnit): void
+    {
+        $unit = UnitPs::lockForUpdate()->find($idUnit);
+        if (! $unit || $unit->status_unit !== 'Dipesan') {
+            return;
+        }
+
+        $hasActiveSession = SesiSewa::where('id_unit', $idUnit)
+            ->where('status_sesi', 'Berjalan')
+            ->exists();
+
+        $today = Carbon::now('Asia/Jakarta')->toDateString();
+        $hasOtherActiveBooking = Reservasi::where('id_unit', $idUnit)
+            ->whereDate('tanggal_booking', $today)
+            ->whereIn('status_reservasi', ['Menunggu Check-in', 'Siap Check-in'])
+            ->exists();
+
+        if (! $hasActiveSession && ! $hasOtherActiveBooking) {
+            $unit->update(['status_unit' => 'Tersedia']);
+        }
+    }
+
+    public function processGraceWindows(int $graceMinutes = 20): int
+    {
+        $cancelled = $this->batalkanReservasiOtomatis($graceMinutes);
+        $now = Carbon::now('Asia/Jakarta');
+        $updatedCount = $cancelled;
+
+        DB::transaction(function () use ($now, &$updatedCount) {
+            $waitingReservations = Reservasi::where('status_reservasi', 'Menunggu Check-in')->get();
+
+            foreach ($waitingReservations as $reservasi) {
+                $readyThreshold = $reservasi->jadwal_mulai->copy()->subMinutes(15);
+
+                if ($now->greaterThanOrEqualTo($readyThreshold) && $now->lessThanOrEqualTo($reservasi->jadwal_mulai->copy()->addMinutes(20))) {
+                    // Only promote Cash to Siap Check-in? Wait: Cash stays 'Menunggu Check-in' until paid/checked-in or keep Cash 'Menunggu Check-in' so auto-cancel can still catch it!
+                    // IMPORTANT: Do NOT change Cash to 'Siap Check-in' before check-in, because auto-cancel checks status_reservasi = 'Menunggu Check-in' for Cash!
                 }
             }
         });

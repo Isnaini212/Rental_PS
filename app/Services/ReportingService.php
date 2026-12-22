@@ -32,6 +32,175 @@ class ReportingService
         ];
     }
 
+    /**
+     * @return array{periode: string, start: Carbon, end: Carbon}
+     */
+    public function resolveDateRange(string $periode, ?string $tanggalMulai = null, ?string $tanggalAkhir = null): array
+    {
+        $now = Carbon::now('Asia/Jakarta');
+
+        if ($tanggalMulai && $tanggalAkhir) {
+            return [
+                'periode' => $periode,
+                'start' => Carbon::parse($tanggalMulai, 'Asia/Jakarta')->startOfDay(),
+                'end' => Carbon::parse($tanggalAkhir, 'Asia/Jakarta')->endOfDay(),
+            ];
+        }
+
+        return match ($periode) {
+            'mingguan' => [
+                'periode' => 'mingguan',
+                'start' => $now->copy()->startOfWeek()->startOfDay(),
+                'end' => $now->copy()->endOfWeek()->endOfDay(),
+            ],
+            'bulanan' => [
+                'periode' => 'bulanan',
+                'start' => $now->copy()->startOfMonth()->startOfDay(),
+                'end' => $now->copy()->endOfMonth()->endOfDay(),
+            ],
+            default => [
+                'periode' => 'harian',
+                'start' => $now->copy()->startOfDay(),
+                'end' => $now->copy()->endOfDay(),
+            ],
+        };
+    }
+
+    /**
+     * @return array{kpi: array<string, mixed>, items: mixed}
+     */
+    public function getBookingReport(
+        Carbon $startDate,
+        Carbon $endDate,
+        ?string $status = null,
+        ?string $search = null,
+        int $perPage = 10,
+        bool $paginate = true
+    ): array {
+        $baseQuery = Reservasi::with(['pelanggan', 'unitPs', 'pembayaran'])
+            ->whereDate('tanggal_booking', '>=', $startDate->toDateString())
+            ->whereDate('tanggal_booking', '<=', $endDate->toDateString())
+            ->when($status !== null && $status !== '', fn ($q) => $q->where('status_reservasi', $status))
+            ->when($search !== null && $search !== '', function ($q) use ($search) {
+                $q->where(function ($sub) use ($search) {
+                    $sub->where('kode_reservasi', 'like', "%{$search}%")
+                        ->orWhereHas('pelanggan', function ($p) use ($search) {
+                            $p->where('nama_pelanggan', 'like', "%{$search}%")
+                                ->orWhere('no_whatsapp', 'like', "%{$search}%");
+                        });
+                });
+            });
+
+        $totalReservasi = (clone $baseQuery)->count();
+        $sudahCheckIn = (clone $baseQuery)->where('status_reservasi', 'Sudah Check-in')->count();
+        $batalOtomatis = (clone $baseQuery)->where('status_reservasi', 'Batal Otomatis')->count();
+
+        $persentaseHadir = $totalReservasi > 0
+            ? round(($sudahCheckIn / $totalReservasi) * 100, 1)
+            : 0;
+
+        $ordered = (clone $baseQuery)
+            ->orderByDesc('tanggal_booking')
+            ->orderByDesc('jadwal_mulai');
+
+        return [
+            'kpi' => [
+                'total_reservasi' => $totalReservasi,
+                'sudah_checkin' => $sudahCheckIn,
+                'persentase_hadir' => $persentaseHadir,
+                'batal_otomatis' => $batalOtomatis,
+            ],
+            'items' => $paginate
+                ? $ordered->paginate($perPage)->withQueryString()
+                : $ordered->get(),
+        ];
+    }
+
+    /**
+     * @return array{kpi: array<string, mixed>, items: mixed}
+     */
+    public function getTransactionReport(
+        Carbon $startDate,
+        Carbon $endDate,
+        ?string $metode = null,
+        ?string $search = null,
+        int $perPage = 10,
+        bool $paginate = true
+    ): array {
+        $baseQuery = Pembayaran::with([
+            'reservasi.pelanggan',
+            'reservasi.unitPs',
+            'sesiSewa.pelanggan',
+            'sesiSewa.unitPs',
+            'penambahanWaktu',
+            'user',
+        ])
+            ->where('status_pembayaran', 'Lunas')
+            ->whereBetween('tanggal_bayar', [
+                $startDate->copy()->startOfDay(),
+                $endDate->copy()->endOfDay(),
+            ])
+            ->when($metode !== null && $metode !== '', fn ($q) => $q->where('metode_bayar', $metode))
+            ->when($search !== null && $search !== '', function ($q) use ($search) {
+                $q->where(function ($sub) use ($search) {
+                    $sub->where('kode_pembayaran', 'like', "%{$search}%")
+                        ->orWhere('no_nota', 'like', "%{$search}%")
+                        ->orWhereHas('reservasi.pelanggan', fn ($p) => $p->where('nama_pelanggan', 'like', "%{$search}%"))
+                        ->orWhereHas('sesiSewa.pelanggan', fn ($p) => $p->where('nama_pelanggan', 'like', "%{$search}%"));
+                });
+            });
+
+        $allMatching = (clone $baseQuery)->get();
+
+        $totalPendapatan = (float) $allMatching->sum('jumlah_bayar');
+        $cashRows = $allMatching->where('metode_bayar', 'Cash');
+        $qrisRows = $allMatching->where('metode_bayar', 'QRIS');
+
+        $cashPendapatan = (float) $cashRows->sum('jumlah_bayar');
+        $qrisPendapatan = (float) $qrisRows->sum('jumlah_bayar');
+
+        $calcHours = function ($rows): float {
+            $hours = 0.0;
+            foreach ($rows as $row) {
+                if ($row->penambahanWaktu) {
+                    $hours += $row->penambahanWaktu->tambahan_menit / 60;
+                } elseif ($row->reservasi) {
+                    $hours += $row->reservasi->durasi_jam;
+                } elseif ($row->sesiSewa) {
+                    $hours += $row->sesiSewa->durasi_menit / 60;
+                } else {
+                    $hours += ((float) $row->jumlah_bayar) / 5000;
+                }
+            }
+
+            return round($hours, 1);
+        };
+
+        $cashPersen = $totalPendapatan > 0 ? round(($cashPendapatan / $totalPendapatan) * 100, 1) : 0;
+        $qrisPersen = $totalPendapatan > 0 ? round(($qrisPendapatan / $totalPendapatan) * 100, 1) : 0;
+
+        $ordered = (clone $baseQuery)->orderByDesc('tanggal_bayar');
+
+        return [
+            'kpi' => [
+                'total_pendapatan' => $totalPendapatan,
+                'total_jam' => $calcHours($allMatching),
+                'cash_pendapatan' => $cashPendapatan,
+                'cash_jam' => $calcHours($cashRows),
+                'cash_persen' => $cashPersen,
+                'cash_count' => $cashRows->count(),
+                'qris_pendapatan' => $qrisPendapatan,
+                'qris_jam' => $calcHours($qrisRows),
+                'qris_persen' => $qrisPersen,
+                'qris_count' => $qrisRows->count(),
+                'jumlah_transaksi' => $allMatching->count(),
+            ],
+            'items' => $paginate
+                ? $ordered->paginate($perPage)->withQueryString()
+                : $ordered->get(),
+        ];
+    }
+
     public function getRevenueReport(Carbon $startDate, Carbon $endDate): array
     {
         $transactions = Pembayaran::with(['reservasi.pelanggan', 'sesiSewa.unitPs', 'user'])
