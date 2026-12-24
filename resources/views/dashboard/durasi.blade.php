@@ -34,6 +34,7 @@
             walkInModalOpen: false,
             extendModalOpen: false,
             stopEarlyModalOpen: false,
+            resumeModalOpen: false,
             notaModalOpen: {{ $initialNotaJson ? 'true' : 'false' }},
             activeNota: @js($initialNotaJson),
             walkInUnitId: null,
@@ -43,6 +44,8 @@
             extendMenit: 60,
             extendMetode: 'Cash',
             stopUnit: null,
+            resumeSession: null,
+            resumeUnitId: null,
             init() {
                 setInterval(() => {
                     this.nowMs = Date.now();
@@ -107,6 +110,11 @@
             openStopEarly(unit) {
                 this.stopUnit = unit;
                 this.stopEarlyModalOpen = true;
+            },
+            openResume(saved) {
+                this.resumeSession = saved;
+                this.resumeUnitId = this.availableUnits[0]?.id_unit || null;
+                this.resumeModalOpen = true;
             },
             openNota(nota) {
                 if (!nota || nota.status_pembayaran !== 'Lunas') return;
@@ -318,7 +326,7 @@
                                 </div>
                                 <div class="flex justify-between">
                                     <span class="text-slate-500">Pembayaran</span>
-                                    <span class="font-bold text-emerald-700" x-text="'Lunas ' + unit.sesi.metode_bayar"></span>
+                                    <span class="font-bold text-emerald-700" x-text="unit.sesi.pembayaran_label || ('Lunas ' + unit.sesi.metode_bayar)"></span>
                                 </div>
                             </div>
 
@@ -402,6 +410,66 @@
                             </a>
                         </div>
                     </template>
+                </div>
+            </template>
+        </div>
+
+        <!-- Panel Daftar Sisa Waktu Tersimpan (UI-05 / UC-06 4c) -->
+        <div class="bg-white border border-[#CBD5E1] rounded-2xl shadow-xs overflow-hidden">
+            <div class="px-5 py-4 border-b border-[#CBD5E1] flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#F8FAFC]">
+                <div>
+                    <h2 class="text-base font-bold text-[#0F172A]">Sisa Waktu Tersimpan</h2>
+                    <p class="text-xs text-slate-500">Daftar pelanggan yang berhenti lebih awal. Sisa waktu hanya dapat dilanjutkan satu kali pada unit berstatus Tersedia tanpa pembayaran ulang.</p>
+                </div>
+                <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-[#2563EB] border border-blue-200 shrink-0 self-start sm:self-center">
+                    <span x-text="data.saved_sessions.length"></span>&nbsp;Tersimpan
+                </span>
+            </div>
+
+            <template x-if="data.saved_sessions.length === 0">
+                <div class="px-5 py-8 text-center text-sm text-slate-500">
+                    Belum ada sisa waktu bermain yang tersimpan.
+                </div>
+            </template>
+
+            <template x-if="data.saved_sessions.length > 0">
+                <div class="overflow-x-auto">
+                    <table class="w-full text-sm text-left">
+                        <thead class="bg-[#F8FAFC] text-[11px] uppercase tracking-wider text-slate-500 border-b border-[#CBD5E1]">
+                            <tr>
+                                <th class="px-5 py-3 font-bold">Pelanggan</th>
+                                <th class="px-5 py-3 font-bold">Unit Asal</th>
+                                <th class="px-5 py-3 font-bold">Sisa Waktu</th>
+                                <th class="px-5 py-3 font-bold">Berhenti Awal</th>
+                                <th class="px-5 py-3 font-bold text-right">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-[#CBD5E1]/60">
+                            <template x-for="saved in data.saved_sessions" :key="'saved-' + saved.id_sesi">
+                                <tr class="hover:bg-slate-50/70 transition-colors">
+                                    <td class="px-5 py-3.5">
+                                        <p class="font-bold text-[#0F172A]" x-text="saved.nama_pelanggan"></p>
+                                        <p class="text-xs text-slate-500" x-text="saved.no_whatsapp"></p>
+                                    </td>
+                                    <td class="px-5 py-3.5 text-slate-700 font-medium" x-text="saved.unit_asal"></td>
+                                    <td class="px-5 py-3.5">
+                                        <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200" x-text="saved.sisa_menit + ' menit'"></span>
+                                    </td>
+                                    <td class="px-5 py-3.5 text-xs text-slate-600" x-text="saved.berhenti_label"></td>
+                                    <td class="px-5 py-3.5 text-right">
+                                        <button
+                                            type="button"
+                                            @click="openResume(saved)"
+                                            :disabled="availableUnits.length === 0"
+                                            class="inline-flex items-center justify-center px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-xs font-semibold text-white transition-colors cursor-pointer"
+                                        >
+                                            Lanjutkan Sesi
+                                        </button>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
                 </div>
             </template>
         </div>
@@ -569,6 +637,58 @@
                     <div class="flex justify-end gap-2">
                         <button type="button" @click="stopEarlyModalOpen = false" class="px-4 py-2 rounded-xl border border-[#CBD5E1] text-sm font-semibold text-slate-600 cursor-pointer">Batal</button>
                         <button type="submit" class="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-sm font-semibold text-white cursor-pointer">Ya, Stop Awal</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- MODAL 5: Lanjutkan Sesi dari Sisa Waktu -->
+        <div
+            x-show="resumeModalOpen && resumeSession"
+            x-cloak
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+            @keydown.escape.window="resumeModalOpen = false"
+        >
+            <div class="bg-white border border-[#CBD5E1] rounded-2xl w-full max-w-md shadow-xl overflow-hidden" @click.outside="resumeModalOpen = false">
+                <div class="px-5 py-4 border-b border-[#CBD5E1] flex items-center justify-between">
+                    <h2 class="text-base font-bold text-[#0F172A]">Lanjutkan Sesi dari Sisa Waktu</h2>
+                    <button type="button" @click="resumeModalOpen = false" class="w-8 h-8 rounded-lg border border-[#CBD5E1] text-slate-500 hover:bg-slate-50 cursor-pointer">&times;</button>
+                </div>
+
+                <form :action="resumeSession?.resume_url" method="POST" class="p-5 space-y-4">
+                    @csrf
+
+                    <div class="bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl p-4 space-y-2 text-sm">
+                        <div class="flex justify-between">
+                            <span class="text-slate-500">Nama Pelanggan</span>
+                            <span class="font-bold text-[#0F172A]" x-text="resumeSession?.nama_pelanggan"></span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-slate-500">Unit Asal</span>
+                            <span class="font-semibold text-[#0F172A]" x-text="resumeSession?.unit_asal"></span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-slate-500">Sisa Waktu</span>
+                            <span class="font-bold text-[#2563EB]" x-text="(resumeSession?.sisa_menit || 0) + ' menit'"></span>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Pilih Unit PS3 Tujuan *</label>
+                        <select name="id_unit" x-model="resumeUnitId" required class="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2.5 text-sm font-medium text-[#0F172A]">
+                            <template x-for="u in availableUnits" :key="'rs-' + u.id_unit">
+                                <option :value="u.id_unit" x-text="u.nama_unit + ' — Tersedia'"></option>
+                            </template>
+                        </select>
+                    </div>
+
+                    <div class="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs text-emerald-900">
+                        <strong>Tanpa Pembayaran Ulang:</strong> Sisa waktu akan langsung digunakan untuk memulai sesi baru dan tidak dapat diklaim ulang.
+                    </div>
+
+                    <div class="flex justify-end gap-2 pt-1">
+                        <button type="button" @click="resumeModalOpen = false" class="px-4 py-2 rounded-xl border border-[#CBD5E1] text-sm font-semibold text-slate-600 cursor-pointer">Batal</button>
+                        <button type="submit" :disabled="availableUnits.length === 0" class="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:bg-slate-300 text-sm font-semibold text-white cursor-pointer">Mulai Lanjutkan Sesi</button>
                     </div>
                 </form>
             </div>

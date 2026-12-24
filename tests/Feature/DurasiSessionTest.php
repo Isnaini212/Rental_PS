@@ -119,4 +119,82 @@ class DurasiSessionTest extends TestCase
         $this->assertSame(0, $sesi2->fresh()->sisa_menit);
         $this->assertSame('Tersedia', $unit1->fresh()->status_unit);
     }
+
+    public function test_saved_remaining_time_list_and_resume_session_without_repayment(): void
+    {
+        $staff = User::create([
+            'nama_user' => 'Rafi Fadhillah',
+            'username' => 'staff2',
+            'password' => 'password',
+            'role' => 'staff',
+        ]);
+
+        $unit1 = UnitPs::create([
+            'nama_unit' => 'Unit PS 1',
+            'jenis_unit' => 'PS3 Slim • TV LED 32"',
+            'tarif_per_jam' => 5000,
+            'status_unit' => 'Tersedia',
+        ]);
+
+        $unit2 = UnitPs::create([
+            'nama_unit' => 'Unit PS 2',
+            'jenis_unit' => 'PS3 Slim • TV LED 32"',
+            'tarif_per_jam' => 5000,
+            'status_unit' => 'Tersedia',
+        ]);
+
+        $pelanggan = Pelanggan::create([
+            'nama_pelanggan' => 'Budi Santoso',
+            'no_whatsapp' => '081234567899',
+        ]);
+
+        $sesiLama = SesiSewa::create([
+            'id_unit' => $unit1->id_unit,
+            'id_pelanggan' => $pelanggan->id_pelanggan,
+            'id_reservasi' => null,
+            'id_user' => $staff->id_user,
+            'waktu_mulai_aktual' => Carbon::now('Asia/Jakarta')->subMinutes(30),
+            'durasi_menit' => 60,
+            'sisa_menit' => 30,
+            'status_sesi' => 'Berhenti Awal',
+        ]);
+
+        $paymentsBefore = Pembayaran::count();
+
+        // Status JSON includes saved remaining time session
+        $this->actingAs($staff)->getJson(route('dashboard.durasi.status'))
+            ->assertOk()
+            ->assertJsonPath('saved_sessions.0.id_sesi', $sesiLama->id_sesi)
+            ->assertJsonPath('saved_sessions.0.nama_pelanggan', 'Budi Santoso')
+            ->assertJsonPath('saved_sessions.0.sisa_menit', 30);
+
+        // Resume session on Unit PS 2 without repayment
+        $this->actingAs($staff)->post(route('dashboard.durasi.resume', $sesiLama->id_sesi), [
+            'id_unit' => $unit2->id_unit,
+        ])->assertRedirect(route('dashboard.durasi'))
+            ->assertSessionHas('success');
+
+        $this->assertSame('Dilanjutkan', $sesiLama->fresh()->status_sesi);
+        $this->assertSame('Sedang Digunakan', $unit2->fresh()->status_unit);
+        $this->assertSame($paymentsBefore, Pembayaran::count());
+
+        $sesiBaru = SesiSewa::where('id_sesi', '!=', $sesiLama->id_sesi)->first();
+        $this->assertNotNull($sesiBaru);
+        $this->assertSame($unit2->id_unit, $sesiBaru->id_unit);
+        $this->assertSame($pelanggan->id_pelanggan, $sesiBaru->id_pelanggan);
+        $this->assertSame(30, $sesiBaru->durasi_menit);
+        $this->assertSame('Berjalan', $sesiBaru->status_sesi);
+
+        // No longer in saved_sessions list
+        $this->actingAs($staff)->getJson(route('dashboard.durasi.status'))
+            ->assertOk()
+            ->assertJsonCount(0, 'saved_sessions');
+
+        // Reject double-claim attempt
+        $this->actingAs($staff)->post(route('dashboard.durasi.resume', $sesiLama->id_sesi), [
+            'id_unit' => $unit1->id_unit,
+        ])->assertSessionHas('error');
+
+        $this->assertSame('Tersedia', $unit1->fresh()->status_unit);
+    }
 }

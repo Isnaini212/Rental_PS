@@ -153,6 +153,33 @@ class DurasiController extends Controller
             ->with('success', "Sesi {$sesi->unitPs->nama_unit} telah diselesaikan.");
     }
 
+    public function resume(Request $request, SesiSewa $sesi): RedirectResponse
+    {
+        $validated = $request->validate(
+            [
+                'id_unit' => ['required', 'exists:unit_ps,id_unit'],
+            ],
+            [
+                'id_unit.required' => 'Unit PS3 tujuan wajib dipilih.',
+                'id_unit.exists' => 'Unit PS3 tujuan tidak ditemukan.',
+            ]
+        );
+
+        $unit = UnitPs::findOrFail($validated['id_unit']);
+
+        try {
+            $sesiBaru = $this->unitSessionService->lanjutkanSesi($sesi, $unit, Auth::user());
+        } catch (InvalidArgumentException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        $namaPelanggan = $sesi->pelanggan?->nama_pelanggan ?? 'Walk-in';
+
+        return redirect()
+            ->route('dashboard.durasi')
+            ->with('success', "Sesi {$namaPelanggan} berhasil dilanjutkan di {$unit->nama_unit} selama {$sesiBaru->durasi_menit} menit tanpa pembayaran ulang.");
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -198,6 +225,7 @@ class DurasiController extends Controller
                     'durasi_menit' => $sesi->durasi_menit,
                     'sisa_menit' => $this->unitSessionService->calculateRemainingMinutes($sesi),
                     'metode_bayar' => $paidNota?->metode_bayar ?? 'Cash',
+                    'pembayaran_label' => $paidNota ? 'Lunas ' . $paidNota->metode_bayar : 'Sisa Waktu (Tanpa Bayar)',
                     'extend_url' => route('dashboard.durasi.extend', $sesi->id_sesi),
                     'stop_early_url' => route('dashboard.durasi.stop-early', $sesi->id_sesi),
                     'finish_url' => route('dashboard.durasi.finish', $sesi->id_sesi),
@@ -236,6 +264,25 @@ class DurasiController extends Controller
             ];
         })->values();
 
+        $savedSessions = SesiSewa::with(['pelanggan', 'unitPs'])
+            ->where('status_sesi', 'Berhenti Awal')
+            ->where('sisa_menit', '>', 0)
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id_sesi')
+            ->get()
+            ->map(function (SesiSewa $sesi) {
+                return [
+                    'id_sesi' => $sesi->id_sesi,
+                    'nama_pelanggan' => $sesi->pelanggan->nama_pelanggan ?? 'Walk-in',
+                    'no_whatsapp' => $sesi->pelanggan->no_whatsapp ?? '-',
+                    'unit_asal' => $sesi->unitPs->nama_unit ?? '-',
+                    'sisa_menit' => (int) $sesi->sisa_menit,
+                    'berhenti_label' => $sesi->updated_at?->locale('id')->translatedFormat('d M Y, H:i') . ' WIB',
+                    'resume_url' => route('dashboard.durasi.resume', $sesi->id_sesi),
+                ];
+            })
+            ->values();
+
         return [
             'updated_at' => $now->format('H:i:s') . ' WIB',
             'kpi' => [
@@ -248,8 +295,10 @@ class DurasiController extends Controller
                     ->filter(fn (Reservasi $r) => ($r->pembayaran->first()?->metode_bayar ?? 'Cash') === 'Cash')
                     ->count(),
                 'total_booking' => $todayReservations->count(),
+                'sisa_waktu_tersimpan' => $savedSessions->count(),
             ],
             'units' => $unitCards,
+            'saved_sessions' => $savedSessions,
         ];
     }
 

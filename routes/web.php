@@ -46,6 +46,7 @@ Route::prefix('dashboard')
             Route::post('/durasi/{sesi}/extend', [DurasiController::class, 'extend'])->name('durasi.extend');
             Route::post('/durasi/{sesi}/stop-early', [DurasiController::class, 'stopEarly'])->name('durasi.stop-early');
             Route::post('/durasi/{sesi}/finish', [DurasiController::class, 'finish'])->name('durasi.finish');
+            Route::post('/durasi/{sesi}/resume', [DurasiController::class, 'resume'])->name('durasi.resume');
 
             Route::get('/check-in', [CheckInController::class, 'index'])->name('check-in');
             Route::post('/check-in/{reservasi}/verify', [CheckInController::class, 'verifyAndCheckIn'])->name('check-in.verify');
