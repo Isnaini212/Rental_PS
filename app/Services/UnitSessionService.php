@@ -269,6 +269,45 @@ class UnitSessionService
         });
     }
 
+    public function lanjutkanSesi(SesiSewa $sesiLama, UnitPs $unitTujuan, User $operator): SesiSewa
+    {
+        return DB::transaction(function () use ($sesiLama, $unitTujuan, $operator) {
+            $lockedOldSession = SesiSewa::lockForUpdate()->findOrFail($sesiLama->id_sesi);
+
+            if ($lockedOldSession->status_sesi !== 'Berhenti Awal' || $lockedOldSession->sisa_menit <= 0) {
+                throw new InvalidArgumentException('Sisa waktu tidak tersedia atau sudah pernah dilanjutkan.');
+            }
+
+            $lockedUnit = UnitPs::lockForUpdate()->findOrFail($unitTujuan->id_unit);
+
+            if ($lockedUnit->status_unit !== 'Tersedia') {
+                throw new InvalidArgumentException("Unit {$lockedUnit->nama_unit} sedang tidak tersedia.");
+            }
+
+            $now = Carbon::now('Asia/Jakarta');
+            $durasiMenit = (int) $lockedOldSession->sisa_menit;
+
+            $lockedOldSession->update([
+                'status_sesi' => 'Dilanjutkan',
+            ]);
+
+            $sesiBaru = SesiSewa::create([
+                'id_unit' => $lockedUnit->id_unit,
+                'id_pelanggan' => $lockedOldSession->id_pelanggan,
+                'id_reservasi' => null,
+                'id_user' => $operator->id_user,
+                'waktu_mulai_aktual' => $now,
+                'durasi_menit' => $durasiMenit,
+                'sisa_menit' => $durasiMenit,
+                'status_sesi' => 'Berjalan',
+            ]);
+
+            $lockedUnit->update(['status_unit' => 'Sedang Digunakan']);
+
+            return $sesiBaru;
+        });
+    }
+
     public function syncExpiredSessions(): int
     {
         $now = Carbon::now('Asia/Jakarta');
