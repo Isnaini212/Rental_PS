@@ -281,15 +281,37 @@
                                 <td class="py-3.5 px-4 text-xs font-semibold text-[#0F172A]" x-text="row.waktu_checkin || '—'"></td>
                                 <td class="py-3.5 px-4 text-right">
                                     <div class="inline-flex items-center justify-end gap-2">
-                                        <!-- Cash Active -->
-                                        <template x-if="(row.status_reservasi === 'Menunggu Check-in' || row.status_reservasi === 'Siap Check-in') && row.metode_bayar === 'Cash'">
+                                        <!-- Cash Unpaid: Step 1 Konfirmasi Bayar Cash -->
+                                        <template x-if="(row.status_reservasi === 'Menunggu Check-in' || row.status_reservasi === 'Siap Check-in') && row.metode_bayar === 'Cash' && row.status_pembayaran !== 'Lunas'">
                                             <button
                                                 type="button"
                                                 @click="openVerifyModal(row)"
-                                                class="px-3 py-1.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-xs font-semibold text-white transition-colors cursor-pointer"
+                                                class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-xs font-semibold text-white transition-colors cursor-pointer"
                                             >
-                                                Konfirmasi Check-in &amp; Bayar
+                                                Konfirmasi Bayar Cash
                                             </button>
+                                        </template>
+
+                                        <!-- Cash Paid: Step 2 Check-in -->
+                                        <template x-if="(row.status_reservasi === 'Menunggu Check-in' || row.status_reservasi === 'Siap Check-in') && row.metode_bayar === 'Cash' && row.status_pembayaran === 'Lunas'">
+                                            <div class="inline-flex items-center gap-2">
+                                                <form :action="row.verify_url" method="POST">
+                                                    @csrf
+                                                    <button
+                                                        type="submit"
+                                                        class="px-3 py-1.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-xs font-semibold text-white transition-colors cursor-pointer"
+                                                    >
+                                                        Check-in
+                                                    </button>
+                                                </form>
+                                                <button
+                                                    type="button"
+                                                    @click="openNotaFromRow(row)"
+                                                    class="px-3 py-1.5 rounded-xl border border-[#CBD5E1] bg-white hover:bg-slate-50 text-xs font-semibold text-[#0F172A] transition-colors cursor-pointer"
+                                                >
+                                                    Cetak Nota
+                                                </button>
+                                            </div>
                                         </template>
 
                                         <!-- QRIS Active -->
@@ -383,10 +405,23 @@
                     </template>
 
                     <div class="flex flex-col gap-2 pt-1">
-                        <template x-if="(row.status_reservasi === 'Menunggu Check-in' || row.status_reservasi === 'Siap Check-in') && row.metode_bayar === 'Cash'">
-                            <button type="button" @click="openVerifyModal(row)" class="w-full py-2.5 rounded-xl bg-[#2563EB] text-xs font-semibold text-white">
-                                Konfirmasi Check-in &amp; Bayar
+                        <template x-if="(row.status_reservasi === 'Menunggu Check-in' || row.status_reservasi === 'Siap Check-in') && row.metode_bayar === 'Cash' && row.status_pembayaran !== 'Lunas'">
+                            <button type="button" @click="openVerifyModal(row)" class="w-full py-2.5 rounded-xl bg-amber-600 text-xs font-semibold text-white">
+                                Konfirmasi Bayar Cash
                             </button>
+                        </template>
+                        <template x-if="(row.status_reservasi === 'Menunggu Check-in' || row.status_reservasi === 'Siap Check-in') && row.metode_bayar === 'Cash' && row.status_pembayaran === 'Lunas'">
+                            <div class="space-y-2">
+                                <form :action="row.verify_url" method="POST">
+                                    @csrf
+                                    <button type="submit" class="w-full py-2.5 rounded-xl bg-[#2563EB] text-xs font-semibold text-white">
+                                        Check-in
+                                    </button>
+                                </form>
+                                <button type="button" @click="openNotaFromRow(row)" class="w-full py-2 rounded-xl border border-[#CBD5E1] bg-white text-xs font-semibold text-[#0F172A]">
+                                    Cetak Nota
+                                </button>
+                            </div>
                         </template>
                         <template x-if="(row.status_reservasi === 'Menunggu Check-in' || row.status_reservasi === 'Siap Check-in') && row.metode_bayar === 'QRIS'">
                             <button type="button" @click="openVerifyModal(row)" class="w-full py-2.5 rounded-xl bg-[#2563EB] text-xs font-semibold text-white">
@@ -427,7 +462,7 @@
             <div class="bg-white border border-[#CBD5E1] rounded-2xl w-full max-w-md shadow-xl overflow-hidden" @click.outside="verifyModalOpen = false">
                 <div class="px-5 py-4 border-b border-[#CBD5E1] flex items-center justify-between gap-3">
                     <div class="flex items-center gap-2 min-w-0">
-                        <h2 class="text-sm sm:text-base font-bold text-[#0F172A] truncate" x-text="selectedRow?.metode_bayar === 'Cash' ? 'Konfirmasi Check-in & Bayar Cash' : 'Verifikasi Pembayaran Online'"></h2>
+                        <h2 class="text-sm sm:text-base font-bold text-[#0F172A] truncate" x-text="selectedRow?.metode_bayar === 'Cash' ? 'Konfirmasi Pembayaran Cash' : 'Verifikasi Pembayaran Online'"></h2>
                         <span class="px-2 py-0.5 rounded-md bg-blue-50 text-[#2563EB] font-mono text-xs font-bold whitespace-nowrap shrink-0" x-text="selectedRow?.kode_reservasi"></span>
                     </div>
                     <button type="button" @click="verifyModalOpen = false" class="w-8 h-8 rounded-lg border border-[#CBD5E1] flex items-center justify-center text-slate-500 hover:bg-slate-50 cursor-pointer shrink-0">&times;</button>
@@ -494,7 +529,7 @@
                     <!-- Cash Info -->
                     <template x-if="selectedRow?.metode_bayar === 'Cash'">
                         <div class="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900">
-                            <strong>Pelunasan Tunai di Kasir:</strong> Pastikan pelanggan telah menyerahkan uang tunai sebesar <strong x-text="formatRupiah(selectedRow?.jumlah_bayar)"></strong> sebelum menekan tombol Verifikasi &amp; Cetak Nota.
+                            <strong>Pelunasan Tunai di Kasir:</strong> Pastikan pelanggan telah menyerahkan uang tunai sebesar <strong x-text="formatRupiah(selectedRow?.jumlah_bayar)"></strong> sebelum menekan tombol Konfirmasi Bayar Cash. Setelah pembayaran lunas, pelanggan baru dapat melakukan check-in.
                         </div>
                     </template>
                 </div>
@@ -513,15 +548,28 @@
                         </form>
                     </template>
 
-                    <form :action="selectedRow?.verify_url" method="POST">
-                        @csrf
-                        <button
-                            type="submit"
-                            class="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-xs sm:text-sm font-semibold text-white transition-colors cursor-pointer"
-                        >
-                            Verifikasi &amp; Cetak Nota
-                        </button>
-                    </form>
+                    <template x-if="selectedRow?.metode_bayar === 'Cash' && selectedRow?.status_pembayaran !== 'Lunas'">
+                        <form :action="selectedRow?.confirm_cash_url" method="POST">
+                            @csrf
+                            <button
+                                type="submit"
+                                class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-xs sm:text-sm font-semibold text-white transition-colors cursor-pointer"
+                            >
+                                Konfirmasi Bayar Cash
+                            </button>
+                        </form>
+                    </template>
+
+                    <template x-if="selectedRow?.metode_bayar !== 'Cash' || selectedRow?.status_pembayaran === 'Lunas'">
+                        <form :action="selectedRow?.verify_url" method="POST">
+                            @csrf
+                            <button
+                                type="submit"
+                                class="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-xs sm:text-sm font-semibold text-white transition-colors cursor-pointer"
+                                x-text="selectedRow?.metode_bayar === 'Cash' ? 'Check-in' : 'Verifikasi & Cetak Nota'"
+                            ></button>
+                        </form>
+                    </template>
                 </div>
             </div>
         </div>

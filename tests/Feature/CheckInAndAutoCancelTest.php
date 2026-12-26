@@ -198,4 +198,74 @@ class CheckInAndAutoCancelTest extends TestCase
         $this->assertSame('Dibatalkan', $resCancel->fresh()->status_reservasi);
         $this->assertSame('Tersedia', $unit2->fresh()->status_unit);
     }
+
+    public function test_cash_reservation_requires_payment_confirmation_before_checkin(): void
+    {
+        $now = Carbon::now('Asia/Jakarta');
+
+        $staff = User::create([
+            'nama_user' => 'Rafi Fadhillah',
+            'username' => 'staff-cash',
+            'password' => 'password',
+            'role' => 'staff',
+        ]);
+
+        $unit = UnitPs::create([
+            'nama_unit' => 'Unit PS 3',
+            'jenis_unit' => 'PS3 Slim • TV LED 32"',
+            'tarif_per_jam' => 5000,
+            'status_unit' => 'Dipesan',
+        ]);
+
+        $pelanggan = Pelanggan::create([
+            'nama_pelanggan' => 'Budi Santoso',
+            'no_whatsapp' => '081299887766',
+        ]);
+
+        $resCash = Reservasi::create([
+            'kode_reservasi' => 'RSV-CASH-001',
+            'id_pelanggan' => $pelanggan->id_pelanggan,
+            'id_unit' => $unit->id_unit,
+            'tanggal_booking' => $now->toDateString(),
+            'jadwal_mulai' => $now->copy()->addMinutes(5),
+            'durasi_jam' => 1,
+            'status_reservasi' => 'Menunggu Check-in',
+        ]);
+
+        $payCash = Pembayaran::create([
+            'kode_pembayaran' => 'PAY-CASH-001',
+            'id_reservasi' => $resCash->id_reservasi,
+            'metode_bayar' => 'Cash',
+            'jumlah_bayar' => 5000,
+            'status_pembayaran' => 'Belum Bayar',
+        ]);
+
+        // Cannot check-in before Cash payment is confirmed
+        $this->actingAs($staff)->post(route('dashboard.check-in.verify', $resCash->id_reservasi))
+            ->assertRedirect()
+            ->assertSessionHas('error');
+
+        $this->assertSame('Menunggu Check-in', $resCash->fresh()->status_reservasi);
+        $this->assertSame('Belum Bayar', $payCash->fresh()->status_pembayaran);
+        $this->assertSame(0, SesiSewa::count());
+
+        // Step 1: Confirm Cash payment
+        $this->actingAs($staff)->post(route('dashboard.check-in.confirm-cash', $resCash->id_reservasi))
+            ->assertRedirect(route('dashboard.check-in'))
+            ->assertSessionHas('success');
+
+        $this->assertSame('Lunas', $payCash->fresh()->status_pembayaran);
+        $this->assertNotNull($payCash->fresh()->no_nota);
+        $this->assertSame('Siap Check-in', $resCash->fresh()->status_reservasi);
+        $this->assertSame(0, SesiSewa::count());
+
+        // Step 2: Now staff can check-in
+        $this->actingAs($staff)->post(route('dashboard.check-in.verify', $resCash->id_reservasi))
+            ->assertRedirect(route('dashboard.check-in'))
+            ->assertSessionHas('open_nota_id', $payCash->id_pembayaran);
+
+        $this->assertSame('Sudah Check-in', $resCash->fresh()->status_reservasi);
+        $this->assertSame('Sedang Digunakan', $unit->fresh()->status_unit);
+        $this->assertSame(1, SesiSewa::where('status_sesi', 'Berjalan')->count());
+    }
 }

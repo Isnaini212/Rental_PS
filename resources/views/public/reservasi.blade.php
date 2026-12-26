@@ -21,7 +21,7 @@
             unitId: {{ (int) old('id_unit', $selectedUnitId) }},
             tanggal: @js(old('tanggal_booking', $selectedDate)),
             jadwalMulai: @js(old('jadwal_mulai', $selectedTime)),
-            durasiJam: {{ (int) old('durasi_jam', 2) }},
+            durasiJam: {{ (int) old('durasi_jam', 1) }},
             metodeBayar: @js(old('metode_bayar', 'Cash')),
             fileName: '',
             isPastHour(hourStr) {

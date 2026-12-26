@@ -49,6 +49,7 @@ Route::prefix('dashboard')
             Route::post('/durasi/{sesi}/resume', [DurasiController::class, 'resume'])->name('durasi.resume');
 
             Route::get('/check-in', [CheckInController::class, 'index'])->name('check-in');
+            Route::post('/check-in/{reservasi}/confirm-cash', [CheckInController::class, 'confirmCashPayment'])->name('check-in.confirm-cash');
             Route::post('/check-in/{reservasi}/verify', [CheckInController::class, 'verifyAndCheckIn'])->name('check-in.verify');
             Route::post('/check-in/{reservasi}/reject', [CheckInController::class, 'rejectPayment'])->name('check-in.reject');
             Route::post('/check-in/{reservasi}/cancel', [CheckInController::class, 'cancel'])->name('check-in.cancel');

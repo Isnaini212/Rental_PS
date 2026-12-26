@@ -96,6 +96,7 @@ class CheckInController extends Controller
                     ? $pembayaran->tanggal_bayar->locale('id')->translatedFormat('d M Y, H:i')
                     : null,
                 'kasir_nama' => $pembayaran?->user?->nama_user ?? Auth::user()?->nama_user ?? '-',
+                'confirm_cash_url' => route('dashboard.check-in.confirm-cash', $r->id_reservasi),
                 'verify_url' => route('dashboard.check-in.verify', $r->id_reservasi),
                 'reject_url' => route('dashboard.check-in.reject', $r->id_reservasi),
                 'cancel_url' => route('dashboard.check-in.cancel', $r->id_reservasi),
@@ -132,10 +133,56 @@ class CheckInController extends Controller
         ]);
     }
 
+    public function confirmCashPayment(Reservasi $reservasi): RedirectResponse
+    {
+        if (! in_array($reservasi->status_reservasi, ['Menunggu Check-in', 'Siap Check-in'], true)) {
+            return back()->with('error', 'Reservasi ini tidak dalam status yang dapat dikonfirmasi pembayarannya.');
+        }
+
+        $pembayaran = $reservasi->pembayaran()->first();
+
+        if (! $pembayaran || $pembayaran->metode_bayar !== 'Cash') {
+            return back()->with('error', 'Konfirmasi pembayaran Cash hanya berlaku untuk metode Cash.');
+        }
+
+        if ($pembayaran->status_pembayaran === 'Lunas') {
+            return back()->with('warning', "Pembayaran Cash {$reservasi->kode_reservasi} sudah lunas. Silakan lanjutkan check-in.");
+        }
+
+        DB::transaction(function () use ($reservasi) {
+            $now = Carbon::now('Asia/Jakarta');
+            $lockedReservasi = Reservasi::lockForUpdate()->findOrFail($reservasi->id_reservasi);
+
+            $lockedPembayaran = Pembayaran::where('id_reservasi', $lockedReservasi->id_reservasi)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $lockedPembayaran->update([
+                'id_user' => Auth::id(),
+                'no_nota' => $lockedPembayaran->no_nota ?? $this->paymentReceiptService->generateReceiptNumber($now),
+                'tanggal_bayar' => $now,
+                'status_pembayaran' => 'Lunas',
+            ]);
+
+            $lockedReservasi->update([
+                'status_reservasi' => 'Siap Check-in',
+            ]);
+        });
+
+        return redirect()
+            ->route('dashboard.check-in')
+            ->with('success', "Pembayaran Cash {$reservasi->kode_reservasi} berhasil dikonfirmasi. Pelanggan kini siap check-in.");
+    }
+
     public function verifyAndCheckIn(Reservasi $reservasi): RedirectResponse
     {
         if (! in_array($reservasi->status_reservasi, ['Menunggu Check-in', 'Siap Check-in'], true)) {
             return back()->with('error', 'Reservasi ini tidak dalam status yang dapat di-check-in.');
+        }
+
+        $existingPayment = $reservasi->pembayaran()->first();
+        if ($existingPayment && $existingPayment->metode_bayar === 'Cash' && $existingPayment->status_pembayaran !== 'Lunas') {
+            return back()->with('error', 'Pembayaran Cash harus dikonfirmasi terlebih dahulu sebelum check-in.');
         }
 
         $pembayaran = DB::transaction(function () use ($reservasi) {
@@ -162,9 +209,9 @@ class CheckInController extends Controller
 
             $pembayaran->update([
                 'id_sesi' => $sesi->id_sesi,
-                'id_user' => Auth::id(),
+                'id_user' => $pembayaran->id_user ?? Auth::id(),
                 'no_nota' => $pembayaran->no_nota ?? $this->paymentReceiptService->generateReceiptNumber($now),
-                'tanggal_bayar' => $now,
+                'tanggal_bayar' => $pembayaran->tanggal_bayar ?? $now,
                 'status_pembayaran' => 'Lunas',
             ]);
 
