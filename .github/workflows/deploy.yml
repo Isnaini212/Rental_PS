@@ -3,7 +3,7 @@ name: Deploy Laravel 13 to InfinityFree
 on:
   push:
     branches:
-      - main # Ganti jadi 'master' kalau branch utama kamu master
+      - main # Ganti ke 'master' jika branch utama kamu master
 
 jobs:
   deploy:
@@ -30,7 +30,9 @@ jobs:
       - run: npm run build
 
       - name: 5. Create Production .env File
-        run: echo "${{ secrets.ENV_FILE }}" > .env
+        env:
+          ENV_FILE: ${{ secrets.ENV_FILE }}
+        run: printf '%s\n' "$ENV_FILE" > .env
 
       - name: 6. Deploy to InfinityFree via FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
@@ -46,3 +48,4 @@ jobs:
             **/.github/**
             **/tests/**
             storage/logs/*.log
+            **/vendor/**
