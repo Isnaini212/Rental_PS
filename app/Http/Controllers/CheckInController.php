@@ -16,6 +16,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
+use InvalidArgumentException;
 
 class CheckInController extends Controller
 {
@@ -80,6 +81,8 @@ class CheckInController extends Controller
                 'tanggal_booking' => $r->tanggal_booking->locale('id')->translatedFormat('d M Y'),
                 'jadwal_mulai' => $r->jadwal_mulai->format('H:i'),
                 'jadwal_selesai' => $endTime->format('H:i'),
+                'jadwal_mulai_iso' => $r->jadwal_mulai->toIso8601String(),
+                'jadwal_selesai_iso' => $endTime->toIso8601String(),
                 'durasi_jam' => $r->durasi_jam,
                 'status_reservasi' => $r->status_reservasi,
                 'waktu_checkin' => $r->waktu_checkin ? $r->waktu_checkin->format('H:i') . ' WIB' : null,
@@ -174,7 +177,7 @@ class CheckInController extends Controller
             ->with('success', "Pembayaran Cash {$reservasi->kode_reservasi} berhasil dikonfirmasi. Pelanggan kini siap check-in.");
     }
 
-    public function verifyAndCheckIn(Reservasi $reservasi): RedirectResponse
+    public function verifyAndCheckIn(Request $request, Reservasi $reservasi): RedirectResponse
     {
         if (! in_array($reservasi->status_reservasi, ['Menunggu Check-in', 'Siap Check-in'], true)) {
             return back()->with('error', 'Reservasi ini tidak dalam status yang dapat di-check-in.');
@@ -185,45 +188,81 @@ class CheckInController extends Controller
             return back()->with('error', 'Pembayaran Cash harus dikonfirmasi terlebih dahulu sebelum check-in.');
         }
 
-        $pembayaran = DB::transaction(function () use ($reservasi) {
-            $now = Carbon::now('Asia/Jakarta');
-            $lockedReservasi = Reservasi::lockForUpdate()->findOrFail($reservasi->id_reservasi);
-            $unit = UnitPs::lockForUpdate()->findOrFail($lockedReservasi->id_unit);
+        $now = Carbon::now('Asia/Jakarta');
 
-            $pembayaran = Pembayaran::where('id_reservasi', $lockedReservasi->id_reservasi)
-                ->lockForUpdate()
-                ->firstOrFail();
+        if ($now->hour < ReservationGraceService::OPERATING_START_HOUR || $now->hour >= ReservationGraceService::OPERATING_END_HOUR) {
+            return back()->with('error', 'Check-in gagal: operasional toko sedang tutup (buka 09.00 - 17.00 WIB).');
+        }
 
-            $durasiMenit = $lockedReservasi->durasi_jam * 60;
+        if (! $this->reservationGraceService->isWithinOperatingHours($now, $reservasi->durasi_jam)) {
+            return back()->with('error', 'Check-in gagal: durasi bermain akan melewati jam tutup operasional (17.00 WIB).');
+        }
 
-            $sesi = SesiSewa::create([
-                'id_unit' => $unit->id_unit,
-                'id_pelanggan' => $lockedReservasi->id_pelanggan,
-                'id_reservasi' => $lockedReservasi->id_reservasi,
-                'id_user' => Auth::id(),
-                'waktu_mulai_aktual' => $now,
-                'durasi_menit' => $durasiMenit,
-                'sisa_menit' => $durasiMenit,
-                'status_sesi' => 'Berjalan',
-            ]);
+        $jadwalMulai = $reservasi->jadwal_mulai->copy()->setTimezone('Asia/Jakarta');
+        $jadwalSelesai = $jadwalMulai->copy()->addHours($reservasi->durasi_jam);
 
-            $pembayaran->update([
-                'id_sesi' => $sesi->id_sesi,
-                'id_user' => $pembayaran->id_user ?? Auth::id(),
-                'no_nota' => $pembayaran->no_nota ?? $this->paymentReceiptService->generateReceiptNumber($now),
-                'tanggal_bayar' => $pembayaran->tanggal_bayar ?? $now,
-                'status_pembayaran' => 'Lunas',
-            ]);
+        if ($now->greaterThanOrEqualTo($jadwalSelesai)) {
+            return back()->with('error', "Check-in gagal: jadwal booking ini ({$jadwalMulai->format('H:i')} - {$jadwalSelesai->format('H:i')} WIB) sudah melewati jam selesai.");
+        }
 
-            $lockedReservasi->update([
-                'status_reservasi' => 'Sudah Check-in',
-                'waktu_checkin' => $now,
-            ]);
+        $isEarlyCheckIn = $now->lt($jadwalMulai);
+        if ($isEarlyCheckIn && ! $request->boolean('confirm_reschedule')) {
+            return back()->with('error', "Jadwal booking {$reservasi->kode_reservasi} adalah {$jadwalMulai->locale('id')->translatedFormat('d M Y, H:i')} WIB. Konfirmasi manual diperlukan untuk memajukan jadwal ke waktu sekarang.");
+        }
 
-            $unit->update(['status_unit' => 'Sedang Digunakan']);
+        try {
+            $pembayaran = DB::transaction(function () use ($reservasi, $now, $isEarlyCheckIn) {
+                $lockedReservasi = Reservasi::lockForUpdate()->findOrFail($reservasi->id_reservasi);
+                $unit = UnitPs::lockForUpdate()->findOrFail($lockedReservasi->id_unit);
 
-            return $pembayaran->fresh();
-        });
+                if ($this->reservationGraceService->hasScheduleConflict($unit->id_unit, $now, $lockedReservasi->durasi_jam, $lockedReservasi->id_reservasi)) {
+                    throw new InvalidArgumentException("Check-in gagal: unit {$unit->nama_unit} sedang digunakan atau bentrok dengan jadwal reservasi lain pada jam ini.");
+                }
+
+                $pembayaran = Pembayaran::where('id_reservasi', $lockedReservasi->id_reservasi)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $durasiMenit = $lockedReservasi->durasi_jam * 60;
+
+                $sesi = SesiSewa::create([
+                    'id_unit' => $unit->id_unit,
+                    'id_pelanggan' => $lockedReservasi->id_pelanggan,
+                    'id_reservasi' => $lockedReservasi->id_reservasi,
+                    'id_user' => Auth::id(),
+                    'waktu_mulai_aktual' => $now,
+                    'durasi_menit' => $durasiMenit,
+                    'sisa_menit' => $durasiMenit,
+                    'status_sesi' => 'Berjalan',
+                ]);
+
+                $pembayaran->update([
+                    'id_sesi' => $sesi->id_sesi,
+                    'id_user' => $pembayaran->id_user ?? Auth::id(),
+                    'no_nota' => $pembayaran->no_nota ?? $this->paymentReceiptService->generateReceiptNumber($now),
+                    'tanggal_bayar' => $pembayaran->tanggal_bayar ?? $now,
+                    'status_pembayaran' => 'Lunas',
+                ]);
+
+                $reservasiUpdate = [
+                    'status_reservasi' => 'Sudah Check-in',
+                    'waktu_checkin' => $now,
+                ];
+
+                if ($isEarlyCheckIn) {
+                    $reservasiUpdate['tanggal_booking'] = $now->toDateString();
+                    $reservasiUpdate['jadwal_mulai'] = $now;
+                }
+
+                $lockedReservasi->update($reservasiUpdate);
+
+                $unit->update(['status_unit' => 'Sedang Digunakan']);
+
+                return $pembayaran->fresh();
+            });
+        } catch (InvalidArgumentException $e) {
+            return back()->with('error', $e->getMessage());
+        }
 
         return redirect()
             ->route('dashboard.check-in')

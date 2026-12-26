@@ -31,6 +31,7 @@
             rows: @js($rowsJson),
             nowMs: Date.now(),
             verifyModalOpen: false,
+            confirmReschedule: false,
             notaModalOpen: {{ $initialNotaJson ? 'true' : 'false' }},
             lightboxOpen: false,
             lightboxUrl: '',
@@ -56,8 +57,13 @@
                 const secs = String(diffSec % 60).padStart(2, '0');
                 return mins + ':' + secs;
             },
+            isEarlyCheckIn(row) {
+                if (!row || !row.jadwal_mulai_iso) return false;
+                return this.nowMs < new Date(row.jadwal_mulai_iso).getTime();
+            },
             openVerifyModal(row) {
                 this.selectedRow = row;
+                this.confirmReschedule = false;
                 this.verifyModalOpen = true;
             },
             openNotaFromRow(row) {
@@ -295,15 +301,26 @@
                                         <!-- Cash Paid: Step 2 Check-in -->
                                         <template x-if="(row.status_reservasi === 'Menunggu Check-in' || row.status_reservasi === 'Siap Check-in') && row.metode_bayar === 'Cash' && row.status_pembayaran === 'Lunas'">
                                             <div class="inline-flex items-center gap-2">
-                                                <form :action="row.verify_url" method="POST">
-                                                    @csrf
+                                                <template x-if="isEarlyCheckIn(row)">
                                                     <button
-                                                        type="submit"
+                                                        type="button"
+                                                        @click="openVerifyModal(row)"
                                                         class="px-3 py-1.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-xs font-semibold text-white transition-colors cursor-pointer"
                                                     >
                                                         Check-in
                                                     </button>
-                                                </form>
+                                                </template>
+                                                <template x-if="!isEarlyCheckIn(row)">
+                                                    <form :action="row.verify_url" method="POST">
+                                                        @csrf
+                                                        <button
+                                                            type="submit"
+                                                            class="px-3 py-1.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-xs font-semibold text-white transition-colors cursor-pointer"
+                                                        >
+                                                            Check-in
+                                                        </button>
+                                                    </form>
+                                                </template>
                                                 <button
                                                     type="button"
                                                     @click="openNotaFromRow(row)"
@@ -412,12 +429,19 @@
                         </template>
                         <template x-if="(row.status_reservasi === 'Menunggu Check-in' || row.status_reservasi === 'Siap Check-in') && row.metode_bayar === 'Cash' && row.status_pembayaran === 'Lunas'">
                             <div class="space-y-2">
-                                <form :action="row.verify_url" method="POST">
-                                    @csrf
-                                    <button type="submit" class="w-full py-2.5 rounded-xl bg-[#2563EB] text-xs font-semibold text-white">
+                                <template x-if="isEarlyCheckIn(row)">
+                                    <button type="button" @click="openVerifyModal(row)" class="w-full py-2.5 rounded-xl bg-[#2563EB] text-xs font-semibold text-white">
                                         Check-in
                                     </button>
-                                </form>
+                                </template>
+                                <template x-if="!isEarlyCheckIn(row)">
+                                    <form :action="row.verify_url" method="POST">
+                                        @csrf
+                                        <button type="submit" class="w-full py-2.5 rounded-xl bg-[#2563EB] text-xs font-semibold text-white">
+                                            Check-in
+                                        </button>
+                                    </form>
+                                </template>
                                 <button type="button" @click="openNotaFromRow(row)" class="w-full py-2 rounded-xl border border-[#CBD5E1] bg-white text-xs font-semibold text-[#0F172A]">
                                     Cetak Nota
                                 </button>
@@ -462,7 +486,7 @@
             <div class="bg-white border border-[#CBD5E1] rounded-2xl w-full max-w-md shadow-xl overflow-hidden" @click.outside="verifyModalOpen = false">
                 <div class="px-5 py-4 border-b border-[#CBD5E1] flex items-center justify-between gap-3">
                     <div class="flex items-center gap-2 min-w-0">
-                        <h2 class="text-sm sm:text-base font-bold text-[#0F172A] truncate" x-text="selectedRow?.metode_bayar === 'Cash' ? 'Konfirmasi Pembayaran Cash' : 'Verifikasi Pembayaran Online'"></h2>
+                        <h2 class="text-sm sm:text-base font-bold text-[#0F172A] truncate" x-text="selectedRow?.metode_bayar === 'Cash' ? (selectedRow?.status_pembayaran === 'Lunas' ? 'Konfirmasi Check-in' : 'Konfirmasi Pembayaran Cash') : 'Verifikasi Pembayaran Online'"></h2>
                         <span class="px-2 py-0.5 rounded-md bg-blue-50 text-[#2563EB] font-mono text-xs font-bold whitespace-nowrap shrink-0" x-text="selectedRow?.kode_reservasi"></span>
                     </div>
                     <button type="button" @click="verifyModalOpen = false" class="w-8 h-8 rounded-lg border border-[#CBD5E1] flex items-center justify-center text-slate-500 hover:bg-slate-50 cursor-pointer shrink-0">&times;</button>
@@ -527,9 +551,24 @@
                     </template>
 
                     <!-- Cash Info -->
-                    <template x-if="selectedRow?.metode_bayar === 'Cash'">
+                    <template x-if="selectedRow?.metode_bayar === 'Cash' && selectedRow?.status_pembayaran !== 'Lunas'">
                         <div class="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900">
                             <strong>Pelunasan Tunai di Kasir:</strong> Pastikan pelanggan telah menyerahkan uang tunai sebesar <strong x-text="formatRupiah(selectedRow?.jumlah_bayar)"></strong> sebelum menekan tombol Konfirmasi Bayar Cash. Setelah pembayaran lunas, pelanggan baru dapat melakukan check-in.
+                        </div>
+                    </template>
+
+                    <!-- Early Check-in Confirmation -->
+                    <template x-if="(selectedRow?.metode_bayar !== 'Cash' || selectedRow?.status_pembayaran === 'Lunas') && isEarlyCheckIn(selectedRow)">
+                        <div class="rounded-xl bg-amber-50 border border-amber-300 p-3.5 space-y-2.5 text-xs text-amber-950">
+                            <p class="font-bold text-amber-900">Jadwal Booking Belum Dimulai (Lebih Awal)</p>
+                            <p>
+                                Jadwal booking pelanggan ini adalah <strong x-text="selectedRow?.tanggal_booking + ', ' + selectedRow?.jadwal_mulai + ' WIB'"></strong>.
+                                Apakah Anda yakin ingin memajukan &amp; memindahkan jadwal check-in ke waktu sekarang? Sistem akan memeriksa bentrok jadwal dan jam tutup operasional (17.00 WIB).
+                            </p>
+                            <label class="flex items-start gap-2 cursor-pointer font-semibold text-amber-900 pt-1">
+                                <input type="checkbox" x-model="confirmReschedule" class="mt-0.5 rounded border-amber-400 text-[#2563EB] focus:ring-[#2563EB]">
+                                <span>Ya, saya yakin ingin memajukan jadwal check-in ini</span>
+                            </label>
                         </div>
                     </template>
                 </div>
@@ -563,10 +602,13 @@
                     <template x-if="selectedRow?.metode_bayar !== 'Cash' || selectedRow?.status_pembayaran === 'Lunas'">
                         <form :action="selectedRow?.verify_url" method="POST">
                             @csrf
+                            <input type="hidden" name="confirm_reschedule" :value="confirmReschedule ? '1' : '0'">
                             <button
                                 type="submit"
-                                class="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-xs sm:text-sm font-semibold text-white transition-colors cursor-pointer"
-                                x-text="selectedRow?.metode_bayar === 'Cash' ? 'Check-in' : 'Verifikasi & Cetak Nota'"
+                                :disabled="isEarlyCheckIn(selectedRow) && !confirmReschedule"
+                                :class="isEarlyCheckIn(selectedRow) && !confirmReschedule ? 'opacity-50 cursor-not-allowed' : 'hover:bg-blue-700 cursor-pointer'"
+                                class="px-4 py-2 rounded-xl bg-[#2563EB] text-xs sm:text-sm font-semibold text-white transition-colors"
+                                x-text="isEarlyCheckIn(selectedRow) ? 'Majukan & Check-in' : (selectedRow?.metode_bayar === 'Cash' ? 'Check-in' : 'Verifikasi & Cetak Nota')"
                             ></button>
                         </form>
                     </template>

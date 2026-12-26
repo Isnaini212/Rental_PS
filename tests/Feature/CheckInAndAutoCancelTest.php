@@ -110,7 +110,8 @@ class CheckInAndAutoCancelTest extends TestCase
 
     public function test_staff_can_verify_checkin_and_print_nota_and_reject_or_cancel(): void
     {
-        $now = Carbon::now('Asia/Jakarta');
+        $now = Carbon::create(2026, 12, 26, 10, 0, 0, 'Asia/Jakarta');
+        Carbon::setTestNow($now);
 
         $staff = User::create([
             'nama_user' => 'Rafi Fadhillah',
@@ -143,7 +144,7 @@ class CheckInAndAutoCancelTest extends TestCase
             'id_pelanggan' => $pelanggan->id_pelanggan,
             'id_unit' => $unit1->id_unit,
             'tanggal_booking' => $now->toDateString(),
-            'jadwal_mulai' => $now->copy()->addMinutes(10),
+            'jadwal_mulai' => $now->copy(),
             'durasi_jam' => 2,
             'status_reservasi' => 'Siap Check-in',
         ]);
@@ -197,11 +198,14 @@ class CheckInAndAutoCancelTest extends TestCase
             ->assertRedirect();
         $this->assertSame('Dibatalkan', $resCancel->fresh()->status_reservasi);
         $this->assertSame('Tersedia', $unit2->fresh()->status_unit);
+
+        Carbon::setTestNow();
     }
 
     public function test_cash_reservation_requires_payment_confirmation_before_checkin(): void
     {
-        $now = Carbon::now('Asia/Jakarta');
+        $now = Carbon::create(2026, 12, 26, 10, 0, 0, 'Asia/Jakarta');
+        Carbon::setTestNow($now);
 
         $staff = User::create([
             'nama_user' => 'Rafi Fadhillah',
@@ -227,7 +231,7 @@ class CheckInAndAutoCancelTest extends TestCase
             'id_pelanggan' => $pelanggan->id_pelanggan,
             'id_unit' => $unit->id_unit,
             'tanggal_booking' => $now->toDateString(),
-            'jadwal_mulai' => $now->copy()->addMinutes(5),
+            'jadwal_mulai' => $now->copy(),
             'durasi_jam' => 1,
             'status_reservasi' => 'Menunggu Check-in',
         ]);
@@ -267,5 +271,108 @@ class CheckInAndAutoCancelTest extends TestCase
         $this->assertSame('Sudah Check-in', $resCash->fresh()->status_reservasi);
         $this->assertSame('Sedang Digunakan', $unit->fresh()->status_unit);
         $this->assertSame(1, SesiSewa::where('status_sesi', 'Berjalan')->count());
+
+        Carbon::setTestNow();
+    }
+
+    public function test_early_checkin_requires_confirmation_and_validates_conflicts_and_closing_hours(): void
+    {
+        $now = Carbon::create(2026, 12, 26, 10, 0, 0, 'Asia/Jakarta');
+        Carbon::setTestNow($now);
+
+        $staff = User::create([
+            'nama_user' => 'Rafi Fadhillah',
+            'username' => 'staff-early',
+            'password' => 'password',
+            'role' => 'staff',
+        ]);
+
+        $unit = UnitPs::create([
+            'nama_unit' => 'Unit PS 4',
+            'jenis_unit' => 'PS3 Slim • TV LED 32"',
+            'tarif_per_jam' => 5000,
+            'status_unit' => 'Dipesan',
+        ]);
+
+        $pelanggan = Pelanggan::create([
+            'nama_pelanggan' => 'Siti Aminah',
+            'no_whatsapp' => '081344556677',
+        ]);
+
+        // Booking at 13:00 (3 hours later)
+        $resEarly = Reservasi::create([
+            'kode_reservasi' => 'RSV-EARLY-001',
+            'id_pelanggan' => $pelanggan->id_pelanggan,
+            'id_unit' => $unit->id_unit,
+            'tanggal_booking' => $now->toDateString(),
+            'jadwal_mulai' => $now->copy()->setTime(13, 0),
+            'durasi_jam' => 1,
+            'status_reservasi' => 'Siap Check-in',
+        ]);
+
+        Pembayaran::create([
+            'kode_pembayaran' => 'PAY-EARLY-001',
+            'id_reservasi' => $resEarly->id_reservasi,
+            'metode_bayar' => 'QRIS',
+            'jumlah_bayar' => 5000,
+            'status_pembayaran' => 'Menunggu Verifikasi',
+        ]);
+
+        // 1. Without confirm_reschedule -> rejected
+        $this->actingAs($staff)->post(route('dashboard.check-in.verify', $resEarly->id_reservasi))
+            ->assertRedirect()
+            ->assertSessionHas('error');
+        $this->assertSame('Siap Check-in', $resEarly->fresh()->status_reservasi);
+
+        // 2. Conflicting booking at 10:00-11:00 -> rejected even with confirm_reschedule
+        $resConflict = Reservasi::create([
+            'kode_reservasi' => 'RSV-CONF-001',
+            'id_pelanggan' => $pelanggan->id_pelanggan,
+            'id_unit' => $unit->id_unit,
+            'tanggal_booking' => $now->toDateString(),
+            'jadwal_mulai' => $now->copy()->setTime(10, 0),
+            'durasi_jam' => 1,
+            'status_reservasi' => 'Menunggu Check-in',
+        ]);
+
+        $this->actingAs($staff)->post(route('dashboard.check-in.verify', $resEarly->id_reservasi), [
+            'confirm_reschedule' => '1',
+        ])->assertRedirect()->assertSessionHas('error');
+        $this->assertSame('Siap Check-in', $resEarly->fresh()->status_reservasi);
+
+        // Cancel conflicting booking, now early check-in with confirm_reschedule succeeds
+        $resConflict->update(['status_reservasi' => 'Dibatalkan']);
+        $this->actingAs($staff)->post(route('dashboard.check-in.verify', $resEarly->id_reservasi), [
+            'confirm_reschedule' => '1',
+        ])->assertRedirect(route('dashboard.check-in'))->assertSessionHas('success');
+
+        $this->assertSame('Sudah Check-in', $resEarly->fresh()->status_reservasi);
+        $this->assertSame('10:00', $resEarly->fresh()->jadwal_mulai->format('H:i'));
+
+        // 3. Outside operating hours (17:05) -> rejected
+        Carbon::setTestNow(Carbon::create(2026, 12, 26, 17, 5, 0, 'Asia/Jakarta'));
+        $resClosed = Reservasi::create([
+            'kode_reservasi' => 'RSV-CLOSED-001',
+            'id_pelanggan' => $pelanggan->id_pelanggan,
+            'id_unit' => $unit->id_unit,
+            'tanggal_booking' => $now->toDateString(),
+            'jadwal_mulai' => $now->copy()->setTime(16, 0),
+            'durasi_jam' => 2,
+            'status_reservasi' => 'Siap Check-in',
+        ]);
+        Pembayaran::create([
+            'kode_pembayaran' => 'PAY-CLOSED-001',
+            'id_reservasi' => $resClosed->id_reservasi,
+            'metode_bayar' => 'QRIS',
+            'jumlah_bayar' => 10000,
+            'status_pembayaran' => 'Menunggu Verifikasi',
+        ]);
+
+        $this->actingAs($staff)->post(route('dashboard.check-in.verify', $resClosed->id_reservasi))
+            ->assertRedirect()
+            ->assertSessionHas('error');
+        $this->assertSame('Siap Check-in', $resClosed->fresh()->status_reservasi);
+
+        Carbon::setTestNow();
     }
 }
